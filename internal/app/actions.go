@@ -47,7 +47,7 @@ func (a *App) commit(scope Scope, desired []Variable, note, success, focus strin
 		a.toast(err.Error())
 		return false
 	}
-	if scope == ScopeSystem && !a.admin {
+	if scope == ScopeSystem && !a.admin.Get() {
 		pending := application.PendingEdits{
 			Scope:     scope,
 			Note:      success,
@@ -55,7 +55,7 @@ func (a *App) commit(scope Scope, desired []Variable, note, success, focus strin
 			Before:    cloneVars(before),
 			Variables: desired,
 		}
-		a.modal = &modalState{
+		a.setModal(&modalState{
 			icon:    iconShield,
 			title:   "需要管理员权限",
 			message: "修改系统变量会影响这台电脑上的所有用户。EnvMan 将以管理员身份重新启动，Windows 会显示 UAC 授权提示。",
@@ -75,11 +75,11 @@ func (a *App) commit(scope Scope, desired []Variable, note, success, focus strin
 					a.toast("未获得管理员权限：" + err.Error())
 					return
 				}
-				a.sheet = nil
-				a.batch = nil
+				a.sheet.open.Set(false)
+				a.batch.closeNow()
 				mygo.App.Quit()
 			},
-		}
+		})
 		return false
 	}
 
@@ -94,7 +94,7 @@ func (a *App) commit(scope Scope, desired []Variable, note, success, focus strin
 	}
 	snapshot, toWrite := result.Snapshot, result.Desired
 
-	a.scope = scope
+	a.scope.Set(scope)
 	a.reload()
 	if focus != "" {
 		a.expand(scope, focus)
@@ -107,16 +107,10 @@ func (a *App) commit(scope Scope, desired []Variable, note, success, focus strin
 				break
 			}
 		}
-		if !found && (a.filter != ViewAll || a.query != "") {
-			a.filter = ViewAll
-			a.query = ""
-			rows = a.filtered(scope)
-			for i, item := range rows {
-				if strings.EqualFold(item.Name, focus) {
-					a.setFocus(i)
-					break
-				}
-			}
+		if !found && (a.filter.Get() != ViewAll || a.query.Get() != "") {
+			a.filter.Set(ViewAll)
+			a.query.Set("")
+			a.focusName(scope, focus)
 		}
 	}
 	if success != "" {
@@ -134,10 +128,10 @@ func (a *App) commit(scope Scope, desired []Variable, note, success, focus strin
 }
 
 func (a *App) requestAdmin() {
-	if a.admin {
+	if a.admin.Get() {
 		return
 	}
-	a.modal = &modalState{
+	a.setModal(&modalState{
 		icon:    iconShield,
 		title:   "需要管理员权限",
 		message: "以管理员身份重新启动后，才能修改系统变量。Windows 会显示 UAC 授权提示。",
@@ -154,14 +148,14 @@ func (a *App) requestAdmin() {
 			}
 			mygo.App.Quit()
 		},
-	}
+	})
 }
 
 func (a *App) confirmDelete(vars []Variable) {
 	if len(vars) == 0 {
 		return
 	}
-	scope := a.scope
+	scope := a.scope.Get()
 	names := make([]string, 0, len(vars))
 	for _, v := range vars {
 		names = append(names, v.Name)
@@ -180,7 +174,7 @@ func (a *App) confirmDelete(vars []Variable) {
 		listText += fmt.Sprintf("\n… 还有 %d 个", len(names)-len(shown))
 	}
 	message := "将从" + scope.String() + "中删除：\n" + listText + "\n\n保存前会自动创建备份，可在 5 秒内撤销。"
-	a.modal = &modalState{
+	a.setModal(&modalState{
 		icon:    iconTrash,
 		title:   title,
 		message: message,
@@ -188,8 +182,8 @@ func (a *App) confirmDelete(vars []Variable) {
 		cancel:  "取消",
 		danger:  true,
 		onConfirm: func() {
-			a.sheet = nil
-			a.batch = nil
+			a.sheet.open.Set(false)
+			a.batch.closeNow()
 			a.clearChecked()
 			success := "已删除 “" + names[0] + "”"
 			if len(names) > 1 {
@@ -197,7 +191,7 @@ func (a *App) confirmDelete(vars []Variable) {
 			}
 			a.commit(scope, a.variablesWithout(scope, names), "删除变量", success, "", before)
 		},
-	}
+	})
 }
 
 func (a *App) confirmDeleteChecked() {
@@ -213,8 +207,8 @@ func (a *App) applyBatchValue(scope Scope, target, value string) bool {
 	}
 	applied := a.commit(scope, desired, "批量编辑 "+target, "已更新 “"+target+"”", target, before)
 	if applied {
-		a.batch = nil
-		a.sheet = nil
+		a.batch.closeNow()
+		a.sheet.open.Set(false)
 	}
 	return applied
 }
@@ -225,13 +219,10 @@ func (a *App) handleApplyFailure(scope Scope, snapshot Snapshot, err error) {
 	a.reload()
 	if partial, ok := errors.AsType[*environment.ApplyError](err); ok && partial.Partial() {
 		message := fmt.Sprintf("部分成功：已写入 %d 项、删除 %d 项；%v。可从备份恢复。", len(partial.Upserts), len(partial.Deletions), err)
-		if loadErr := a.loadErrors[scope]; loadErr != "" {
+		if loadErr := a.loadErrors.Get()[scope]; loadErr != "" {
 			message += " 刷新失败，当前显示可能已过期：" + loadErr
 		}
-		a.toastAction = &toastRequest{message: message, label: "恢复备份", action: func() { a.confirmRestore(nil, snapshot) }}
-		if a.win != nil {
-			a.win.Invalidate()
-		}
+		a.undoActionToast(message, "恢复备份", func() { a.confirmRestore(snapshot) })
 		return
 	}
 	a.toast("保存失败：" + err.Error())

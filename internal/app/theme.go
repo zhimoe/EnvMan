@@ -1,31 +1,15 @@
 package app
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// buildTheme returns the app's compact theme and its color palette.
-func (a *App) buildTheme(c *ui.Context) (*ui.Theme, palette) {
-	prefs := c.Preferences()
-	dark := c.Theme().Dark
-	switch a.themeMode {
-	case ThemeLight:
-		dark = false
-	case ThemeDark:
-		dark = true
-	}
-	p := lightPalette()
-	if dark {
-		p = darkPalette()
-	}
-	if prefs.HighContrast {
-		p = contrastPalette(dark)
-	}
-	scale := prefs.TextScale
-	if scale < 1 {
-		scale = 1
-	}
-	a.metrics = newMetrics(scale)
+// buildThemeForDark returns the app's compact theme, its color palette and the
+// metrics for the given dark appearance and current preferences.
+func (a *App) buildThemeForDark(dark bool) (*ui.Theme, palette, metrics) {
+	prefs := a.ctx.Preferences()
+	p, m := a.buildAppearance(dark, prefs)
 	base := ui.LightTheme()
 	if dark {
 		base = ui.DarkTheme()
@@ -33,7 +17,7 @@ func (a *App) buildTheme(c *ui.Context) (*ui.Theme, palette) {
 	t := *base
 	t.Dark = dark
 	t.Spacing = space4
-	t.FontSize = a.metrics.fontBody
+	t.FontSize = m.fontBody
 	t.Radius = radiusControl
 	t.Font = ""
 	t.Background = p.window
@@ -55,15 +39,27 @@ func (a *App) buildTheme(c *ui.Context) (*ui.Theme, palette) {
 	t.Scrollbar = p.text3.Alpha(0.35)
 	t.ScrollbarWidth = 6
 	if dark {
-		t.Inverse = ui.Hex("#e9ebf1")
-		t.InverseText = ui.Hex("#17181e")
+		t.Inverse = s.Hex("#e9ebf1")
+		t.InverseText = s.Hex("#17181e")
 	} else {
-		t.Inverse = ui.Hex("#1d1f26")
-		t.InverseText = ui.Hex("#f3f4f7")
+		t.Inverse = s.Hex("#1d1f26")
+		t.InverseText = s.Hex("#f3f4f7")
 	}
 	if prefs.HighContrast {
 		t.Focus = p.text
 		t.Scrollbar = p.text
 	}
-	return &t, p
+	return &t, p, m
+}
+
+func (a *App) buildAppearance(dark bool, prefs ui.Preferences) (palette, metrics) {
+	p := lightPalette()
+	if dark {
+		p = darkPalette()
+	}
+	if prefs.HighContrast {
+		p = contrastPalette(dark)
+	}
+	scale := max(prefs.TextScale, 1)
+	return p, newMetrics(scale)
 }

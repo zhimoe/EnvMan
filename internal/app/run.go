@@ -34,7 +34,7 @@ func Run(dataDir string) error {
 				e.PreventDefault()
 			}
 		})
-		switch a.themeMode {
+		switch a.themeMode.Get() {
 		case ThemeLight:
 			a.win.SetWindowButtonsTheme(mygo.ThemeLight)
 		case ThemeDark:
@@ -67,8 +67,8 @@ func configureCapture(a *App) {
 			_ = os.WriteFile(path, png, 0o644)
 		}
 		a.win.Update(func() {
-			a.sheet = nil
-			a.batch = nil
+			a.sheet.open.Set(false)
+			a.batch.closeNow()
 			mygo.App.Quit()
 		})
 	}()
@@ -81,7 +81,7 @@ func configureCaptureScene(a *App) {
 		if name == "" {
 			name = "Path"
 		}
-		if variable, ok := a.findVariable(a.scope, name); ok {
+		if variable, ok := a.findVariable(a.scope.Get(), name); ok {
 			a.openEdit(variable, true)
 		}
 	case "create":
@@ -92,35 +92,35 @@ func configureCaptureScene(a *App) {
 			name = "Path"
 		}
 		a.openBatch(name)
-		if a.batch != nil {
+		if a.batch.open.Get() {
 			if text := os.Getenv("ENVMAN_BATCH_TEXT"); text != "" {
-				a.batch.text = text
+				a.batch.text.Set(text)
 			}
 		}
-		if os.Getenv("ENVMAN_SCENE") == "applybatch" && a.batch != nil {
-			entries, _ := batchParse(a.batch.text)
-			a.applyBatchValue(a.batch.scope, a.batch.target, strings.Join(entries, ";"))
+		if os.Getenv("ENVMAN_SCENE") == "applybatch" && a.batch.open.Get() {
+			entries, _ := batchParse(a.batch.text.Get())
+			a.applyBatchValue(a.batch.scope, a.batch.targetName, strings.Join(entries, ";"))
 		}
 	case "save":
-		if variable, ok := a.findVariable(a.scope, "JAVA_HOME"); ok {
+		if variable, ok := a.findVariable(a.scope.Get(), "JAVA_HOME"); ok {
 			a.openEdit(variable, false)
-			a.sheet.value = `C:\Program Files\Eclipse Adoptium\jdk-21.0.5.11-hotspot`
-			a.saveSheet(nil)
+			a.sheet.value.Set(`C:\Program Files\Eclipse Adoptium\jdk-21.0.5.11-hotspot`)
+			a.saveSheet()
 		}
 	case "system":
-		a.scope = ScopeSystem
+		a.scope.Set(ScopeSystem)
 	case "readonly":
-		a.scope = ScopeSystem
-		a.admin = false
+		a.scope.Set(ScopeSystem)
+		a.admin.Set(false)
 	case "toast":
 		a.toast("测试提示 · 操作已完成")
 	case "undo":
 		a.undoToast("测试提示 · 操作已完成", func() {})
 	case "backups":
-		a.backupsOpen = true
+		a.backupsOpen.Set(true)
 	case "delete":
-		if variable, ok := a.findVariable(a.scope, "Path"); ok {
-			a.scope = ScopeUser
+		if variable, ok := a.findVariable(a.scope.Get(), "Path"); ok {
+			a.scope.Set(ScopeUser)
 			a.confirmDelete([]Variable{variable})
 		}
 	}

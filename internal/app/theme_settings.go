@@ -37,21 +37,22 @@ type appSettings struct {
 }
 
 func (a *App) toggleTheme() {
-	if a.themeMode == ThemeSystem {
+	switch a.themeMode.Get() {
+	case ThemeSystem:
 		if a.lastDark {
-			a.themeMode = ThemeLight
+			a.themeMode.Set(ThemeLight)
 		} else {
-			a.themeMode = ThemeDark
+			a.themeMode.Set(ThemeDark)
 		}
-	} else if a.themeMode == ThemeDark {
-		a.themeMode = ThemeLight
-	} else {
-		a.themeMode = ThemeDark
+	case ThemeDark:
+		a.themeMode.Set(ThemeLight)
+	default:
+		a.themeMode.Set(ThemeDark)
 	}
 	a.saveSettings()
 	if a.win != nil {
 		src := mygo.ThemeLight
-		if a.themeMode == ThemeDark {
+		if a.themeMode.Get() == ThemeDark {
 			src = mygo.ThemeDark
 		}
 		a.win.SetWindowButtonsTheme(src)
@@ -59,7 +60,7 @@ func (a *App) toggleTheme() {
 }
 
 func (a *App) saveSettings() {
-	_ = a.store.SaveSettings(appSettings{Theme: a.themeMode.String()})
+	_ = a.store.SaveSettings(appSettings{Theme: a.themeMode.Get().String()})
 }
 
 func (a *App) loadSettings() appSettings {

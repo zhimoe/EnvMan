@@ -15,11 +15,11 @@ func newTestApp(t *testing.T) (*App, *ui.Tester) {
 	t.Helper()
 	backend := environment.NewMemory(environment.DemoVariables())
 	a := newAppWith(backend, storage.New(t.TempDir()))
-	a.admin = true
-	a.themeMode = ThemeLight
-	a.scope = ScopeUser
-	a.filter = ViewAll
-	a.query = ""
+	a.admin.Set(true)
+	a.themeMode.Set(ThemeLight)
+	a.scope.Set(ScopeUser)
+	a.filter.Set(ViewAll)
+	a.query.Set("")
 	a.expand(ScopeUser, "Path")
 	tt := ui.NewTester(a.view, 1180, 780)
 	return a, tt
@@ -146,7 +146,7 @@ func TestEditAndSave(t *testing.T) {
 	if !tt.HasText("保存更改") {
 		t.Fatalf("sheet not built: %q", tt.Texts())
 	}
-	a.sheet.value = `C:\Java\new`
+	a.sheet.value.Set(`C:\Java\new`)
 	tt.Frame()
 	if err := tt.Click("保存更改"); err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestEditAndSave(t *testing.T) {
 	if got.Value != `C:\Java\new` {
 		t.Fatalf("JAVA_HOME = %q", got.Value)
 	}
-	if a.sheet != nil {
+	if a.sheet.open.Get() {
 		t.Fatal("sheet did not close")
 	}
 	if !tt.HasText("已保存") || !tt.HasText("撤销") {
@@ -219,7 +219,7 @@ func TestCreateAndDuplicate(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.openCreate("ENVMAN_TEST")
 	tt.Frame()
-	a.sheet.value = "hello"
+	a.sheet.value.Set("hello")
 	tt.Frame()
 	if err := tt.Click("创建变量"); err != nil {
 		t.Fatal(err)
@@ -232,13 +232,13 @@ func TestCreateAndDuplicate(t *testing.T) {
 
 	a.openCreate("ENVMAN_TEST")
 	tt.Frame()
-	a.sheet.value = "again"
+	a.sheet.value.Set("again")
 	tt.Frame()
 	if err := tt.Click("创建变量"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.sheet == nil || !strings.Contains(a.sheet.nameError, "已存在") {
+	if !a.sheet.open.Get() || !strings.Contains(a.sheet.nameError.Get(), "已存在") {
 		t.Fatalf("duplicate not rejected: %+v", a.sheet)
 	}
 }
@@ -247,14 +247,14 @@ func TestBatchApply(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.openBatch("Path")
 	tt.Frame()
-	if a.batch == nil {
+	if !a.batch.open.Get() {
 		t.Fatal("batch did not open")
 	}
-	a.batch.text = strings.Join([]string{
+	a.batch.text.Set(strings.Join([]string{
 		`C:\A`,
 		`C:\B`,
 		`C:\C`,
-	}, "\n")
+	}, "\n"))
 	tt.Frame()
 	if err := tt.Click("应用更改"); err != nil {
 		t.Fatal(err)
@@ -264,7 +264,7 @@ func TestBatchApply(t *testing.T) {
 	if v.Value != `C:\A;C:\B;C:\C` {
 		t.Fatalf("Path = %q", v.Value)
 	}
-	if a.batch != nil {
+	if a.batch.open.Get() {
 		t.Fatal("batch did not close")
 	}
 }
@@ -292,7 +292,7 @@ func TestSelectionCheckbox(t *testing.T) {
 	if !ok {
 		t.Fatal("row label not found")
 	}
-	tt.ClickAt(r.X+18, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 18, Y: r.Y + r.H/2})
 	tt.Frame()
 	if a.checkedCount() != 1 {
 		t.Fatalf("checked = %d", a.checkedCount())
@@ -328,7 +328,7 @@ func TestSortByName(t *testing.T) {
 	}
 	tt.Frame()
 	descending := a.filtered(ScopeUser)
-	if !a.sortDesc || descending[0].Name != "TMP" {
+	if !a.sortDesc.Get() || descending[0].Name != "TMP" {
 		t.Fatalf("unexpected descending order: %+v", descending)
 	}
 }
@@ -356,7 +356,7 @@ func TestExpandAll(t *testing.T) {
 
 func TestKeyboardExpandAndEdit(t *testing.T) {
 	a, tt := newTestApp(t)
-	a.filter = ViewPath
+	a.filter.Set(ViewPath)
 	a.setFocus(-1)
 	tt.Frame()
 	if err := tt.Click("Path"); err != nil {
@@ -374,7 +374,7 @@ func TestKeyboardExpandAndEdit(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.sheet == nil {
+	if !a.sheet.open.Get() {
 		t.Fatalf("Enter did not open the editor")
 	}
 }
@@ -402,7 +402,7 @@ func TestBackupRestore(t *testing.T) {
 	}
 	backend.Replace(ScopeUser, vars)
 	a.reload()
-	a.confirmRestore(nil, snap)
+	a.confirmRestore(snap)
 	tt.Frame()
 	if !tt.HasText("恢复此快照？") {
 		t.Fatalf("restore modal missing: %q", tt.Texts())
@@ -507,21 +507,72 @@ func TestScopeAndView(t *testing.T) {
 	a, tt := newTestApp(t)
 	tt.Click("系统变量")
 	tt.Frame()
-	if a.scope != ScopeSystem {
+	if a.scope.Get() != ScopeSystem {
 		t.Fatal("scope did not switch")
 	}
-	a.admin = false
+	a.admin.Set(false)
 	tt.Frame()
 	if !tt.HasText("保存时会请求管理员权限") {
 		t.Fatalf("readonly banner missing: %q", tt.Texts())
 	}
-	a.admin = true
+	a.admin.Set(true)
 	a.switchView(ViewMulti)
 	tt.Frame()
-	if a.filter != ViewMulti {
+	if a.filter.Get() != ViewMulti {
 		t.Fatal("view did not switch")
 	}
 	if tt.HasText("CARGO_HOME") || !tt.HasText("PATHEXT") {
 		t.Fatalf("multi view rows: %q", tt.Texts())
+	}
+}
+
+func TestBatchHeaderAndTargetSwitch(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.openBatch("Path")
+	tt.Frame()
+	if !tt.HasText("Path · ") {
+		t.Fatalf("batch header missing target name: %q", tt.Texts())
+	}
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, "Signal") {
+			t.Fatalf("batch header leaked signal pointer: %q", txt)
+		}
+	}
+	pathCount := len(splitValue(a.batch.originalValue))
+	if !tt.HasText(fmt.Sprintf("当前 %d 个条目", pathCount)) {
+		t.Fatalf("initial batch entry count missing: %q", tt.Texts())
+	}
+
+	a.switchBatchTarget("PYTHONPATH")
+	tt.Frame()
+	if !tt.HasText("PYTHONPATH · ") {
+		t.Fatalf("switched batch header missing PYTHONPATH: %q", tt.Texts())
+	}
+	pyCount := len(splitValue(a.batch.originalValue))
+	if !tt.HasText(fmt.Sprintf("当前 %d 个条目", pyCount)) {
+		t.Fatalf("switched batch entry count missing (want %d): %q", pyCount, tt.Texts())
+	}
+}
+
+func TestBackupsStaysOpenWhenCancelRestoreModal(t *testing.T) {
+	a, tt := newTestApp(t)
+	snap, err := a.takeSnapshot(ScopeUser, "测试快照")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.reload()
+	a.backupsOpen.Set(true)
+	a.confirmRestore(snap)
+	tt.Frame()
+	if !a.modalOpen.Get() || !a.backupsOpen.Get() {
+		t.Fatal("expected both backups and restore modal open")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.modalOpen.Get() {
+		t.Fatal("restore modal did not close on Escape")
+	}
+	if !a.backupsOpen.Get() {
+		t.Fatal("backups overlay closed along with restore modal on Escape")
 	}
 }

@@ -35,7 +35,7 @@ func TestScanMissingPaths(t *testing.T) {
 		{Name: "LITERAL", Value: `C:\%USERNAME%\bin`, Type: "REG_SZ"},
 	})
 	a.reload()
-	a.scanMissingPaths(fakeStat(map[string]bool{
+	a.scanMissingPaths(a.vars.Peek(), fakeStat(map[string]bool{
 		`C:\ok`:     true,
 		`C:\ok\bin`: true,
 	}))
@@ -77,7 +77,7 @@ func TestMissingPathEntriesAreShown(t *testing.T) {
 	backend := memoryBackend(t, a)
 	backend.Replace(ScopeUser, []Variable{{Name: "Path", Value: `C:\ok;C:\bad`, Type: "REG_SZ"}})
 	a.reload()
-	a.scanMissingPaths(fakeStat(map[string]bool{`C:\ok`: true}))
+	a.scanMissingPaths(a.vars.Peek(), fakeStat(map[string]bool{`C:\ok`: true}))
 
 	tt.Frame()
 	if !tt.HasText("1 个路径不存在") {
@@ -94,11 +94,11 @@ func TestScanMissingPathsReplacesStaleResults(t *testing.T) {
 	backend.Replace(ScopeUser, []Variable{{Name: "PATH_ONE", Value: `C:\one;C:\two`, Type: "REG_SZ"}})
 	a.reload()
 
-	a.scanMissingPaths(fakeStat(map[string]bool{`C:\one`: true, `C:\two`: true}))
+	a.scanMissingPaths(a.vars.Peek(), fakeStat(map[string]bool{`C:\one`: true, `C:\two`: true}))
 	if a.missingEntry(ScopeUser, "PATH_ONE", `C:\one`) {
 		t.Fatal("existing path was flagged")
 	}
-	a.scanMissingPaths(fakeStat(nil))
+	a.scanMissingPaths(a.vars.Peek(), fakeStat(nil))
 	if !a.missingEntry(ScopeUser, "PATH_ONE", `C:\one`) || !a.missingEntry(ScopeUser, "PATH_ONE", `C:\two`) {
 		t.Fatal("stale result was kept after re-scan")
 	}

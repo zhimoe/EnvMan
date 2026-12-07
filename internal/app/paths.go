@@ -11,10 +11,10 @@ import (
 // runs once per reload on the main thread, so the table can paint missing
 // entries without touching the file system while rendering. Every entry is
 // checked, so a list like Path flags only the entries that are gone.
-func (a *App) scanMissingPaths(stat func(string) error) {
+func (a *App) scanMissingPaths(vars map[Scope][]Variable, stat func(string) error) {
 	missing := make(map[string]bool)
 	for _, scope := range []Scope{ScopeUser, ScopeSystem} {
-		for _, v := range a.variables(scope) {
+		for _, v := range vars[scope] {
 			for _, entry := range splitValue(v.Value) {
 				path, ok := a.checkablePath(v, entry)
 				if !ok {
@@ -26,7 +26,7 @@ func (a *App) scanMissingPaths(stat func(string) error) {
 			}
 		}
 	}
-	a.missingPaths = missing
+	a.missingPaths.Set(missing)
 }
 
 // missingEntryKey identifies one entry of a variable's value; the same
@@ -36,7 +36,7 @@ func missingEntryKey(scope Scope, name, entry string) string {
 }
 
 func (a *App) missingEntry(scope Scope, name, entry string) bool {
-	return a.missingPaths[missingEntryKey(scope, name, entry)]
+	return a.missingPaths.Get()[missingEntryKey(scope, name, entry)]
 }
 
 // checkablePath returns the expanded path of an entry that is one whole

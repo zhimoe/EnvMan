@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"os"
 	"strings"
 
@@ -10,6 +9,7 @@ import (
 	"envman/internal/storage"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -19,49 +19,54 @@ type App struct {
 	store   *storage.Store
 	service *application.Service
 
-	scope    Scope
-	filter   ViewFilter
-	query    string
-	sortDesc bool
+	scope    *ui.Signal[Scope]
+	filter   *ui.Signal[ViewFilter]
+	query    *ui.Signal[string]
+	sortDesc *ui.Signal[bool]
 
-	vars         map[Scope][]Variable
-	loadErrors   map[Scope]string
-	missingPaths map[string]bool
-	admin        bool
+	vars         *ui.Signal[map[Scope][]Variable]
+	loadErrors   *ui.Signal[map[Scope]string]
+	missingPaths *ui.Signal[map[string]bool]
+	admin        *ui.Signal[bool]
 
-	expanded map[string]bool
-	checked  map[string]bool
+	expanded *ui.Set[string]
+	checked  *ui.Set[string]
 
-	focusUser   int
-	focusSystem int
+	selUser   *ui.Signal[string]
+	selSystem *ui.Signal[string]
 
-	userList   ui.ListState
-	systemList ui.ListState
-
-	themeMode ThemeMode
+	themeMode *ui.Signal[ThemeMode]
 	lastDark  bool
 	pal       palette
 	metrics   metrics
 
-	search ui.Handle
+	searchEl ui.Element
 
-	sheet          *sheetState
-	batch          *batchState
-	modal          *modalState
-	backupsOpen    bool
-	snapshots      []Snapshot
-	snapshotsError string
+	// ctx is the window context the view was made in, and size and bar are
+	// its readers, kept for bindings and effects that run outside the window
+	// context (as a test setting a signal directly does).
+	ctx  *ui.Context
+	size ui.Reader[ui.Size]
+	bar  ui.Reader[ui.TitleBar]
 
-	startupToast string
-	pendingToast string
-	pendingErr   bool
-	toastAction  *toastRequest
+	sheet sheetState
+	batch batchState
+	modal modalState
+
+	modalOpen    *ui.Signal[bool]
+	modalRev     *ui.Signal[int]
+	backupsOpen  *ui.Signal[bool]
+	snapshots    *ui.Signal[[]Snapshot]
+	snapshotsErr *ui.Signal[string]
+
+	toasts *ui.Signal[[]toastRequest]
 }
 
 type toastRequest struct {
 	message string
 	label   string
 	action  func()
+	err     bool
 }
 
 type modalState struct {
@@ -77,47 +82,62 @@ type modalState struct {
 
 func newAppWith(backend environment.Backend, store *storage.Store) *App {
 	a := &App{
-		env:         backend,
-		store:       store,
-		vars:        make(map[Scope][]Variable),
-		loadErrors:  make(map[Scope]string),
-		expanded:    make(map[string]bool),
-		checked:     make(map[string]bool),
-		focusUser:   -1,
-		focusSystem: -1,
+		env:          backend,
+		store:        store,
+		scope:        ui.NewSignal(ScopeUser),
+		filter:       ui.NewSignal(ViewAll),
+		query:        ui.NewSignal(""),
+		sortDesc:     ui.NewSignal(false),
+		vars:         ui.NewSignalFunc(map[Scope][]Variable{}, nil),
+		loadErrors:   ui.NewSignalFunc(map[Scope]string{}, nil),
+		missingPaths: ui.NewSignalFunc(map[string]bool{}, nil),
+		admin:        ui.NewSignal(false),
+		expanded:     ui.NewSet[string](),
+		checked:      ui.NewSet[string](),
+		selUser:      ui.NewSignal(""),
+		selSystem:    ui.NewSignal(""),
+		themeMode:    ui.NewSignal(ThemeSystem),
+		modalOpen:    ui.NewSignal(false),
+		modalRev:     ui.NewSignal(0),
+		backupsOpen:  ui.NewSignal(false),
+		snapshots:    ui.NewSignalFunc([]Snapshot(nil), nil),
+		snapshotsErr: ui.NewSignal(""),
+		toasts:       ui.NewSignalFunc([]toastRequest(nil), nil),
 	}
+	a.sheet.init()
+	a.batch.init()
 	a.service = application.New(backend, store)
 	settings := a.loadSettings()
-	a.themeMode = parseThemeMode(settings.Theme)
+	a.themeMode.Set(parseThemeMode(settings.Theme))
 	if t := os.Getenv("ENVMAN_THEME"); t != "" {
-		a.themeMode = parseThemeMode(t)
+		a.themeMode.Set(parseThemeMode(t))
 	}
-	a.admin = a.env.Elevated()
+	a.admin.Set(a.env.Elevated())
 	if v := os.Getenv("ENVMAN_ADMIN"); v == "0" {
-		a.admin = false
+		a.admin.Set(false)
 	} else if v == "1" {
-		a.admin = true
+		a.admin.Set(true)
 	}
 
 	var applied *PendingEdits
 
 	p, pendingErr := a.store.ReadPending()
 	if pendingErr != nil {
-		a.startupToast = "读取待应用更改失败：" + pendingErr.Error()
-		a.pendingErr = true
+		a.toast("读取待应用更改失败：" + pendingErr.Error())
+		a.setToastError()
 	} else if p != nil && a.env.Elevated() {
 		// Consume the command before writing, so failures cannot silently replay on restart.
 		if claimed, err := a.store.ClaimPending(); err != nil {
-			a.startupToast = "无法领取待应用更改，未写入：" + err.Error()
-			a.pendingErr = true
+			a.toast("无法领取待应用更改，未写入：" + err.Error())
+			a.setToastError()
 		} else {
 			result, err := a.service.Apply(application.Change{Scope: p.Scope, Before: p.Before, Desired: p.Variables, Note: "提权后应用更改前备份"})
 			if err != nil {
 				if result.Snapshot.ID != "" {
 					a.handleApplyFailure(p.Scope, result.Snapshot, err)
 				} else {
-					a.startupToast = err.Error()
-					a.pendingErr = true
+					a.toast(err.Error())
+					a.setToastError()
 				}
 			} else {
 				if err := a.store.CompletePending(claimed); err != nil {
@@ -131,168 +151,248 @@ func newAppWith(backend environment.Backend, store *storage.Store) *App {
 	a.reload()
 	a.expand(ScopeUser, "Path")
 	if applied != nil {
-		a.scope = applied.Scope
+		a.scope.Set(applied.Scope)
 		if applied.Note != "" {
-			a.startupToast = applied.Note
+			a.toast(applied.Note)
 		} else {
-			a.startupToast = "已应用系统变量更改"
+			a.toast("已应用系统变量更改")
 		}
 		if applied.Focus != "" {
 			a.expand(applied.Scope, applied.Focus)
-			rows := a.filtered(applied.Scope)
-			for i, item := range rows {
-				if strings.EqualFold(item.Name, applied.Focus) {
-					a.setFocus(i)
-					break
-				}
-			}
+			a.focusName(applied.Scope, applied.Focus)
 		}
 	}
 	return a
 }
 
+// setToastError marks the latest queued toast as an error.
+func (a *App) setToastError() {
+	q := a.toasts.Peek()
+	if len(q) == 0 {
+		return
+	}
+	q = append([]toastRequest(nil), q...)
+	q[len(q)-1].err = true
+	a.toasts.Set(q)
+}
+
 func (a *App) reload() {
-	for _, s := range []Scope{ScopeUser, ScopeSystem} {
-		vars, err := a.env.Load(s)
+	vars := make(map[Scope][]Variable)
+	old := a.vars.Peek()
+	for k, v := range old {
+		vars[k] = v
+	}
+	errs := make(map[Scope]string)
+	for _, scope := range []Scope{ScopeUser, ScopeSystem} {
+		loaded, err := a.env.Load(scope)
 		if err != nil {
-			a.loadErrors[s] = environment.DescribeError(s, err)
+			errs[scope] = environment.DescribeError(scope, err)
 			continue
 		}
-		a.vars[s] = vars
-		delete(a.loadErrors, s)
+		vars[scope] = loaded
 	}
-	a.scanMissingPaths(statPath)
+	a.vars.Set(vars)
+	a.loadErrors.Set(errs)
+	a.scanMissingPaths(vars, statPath)
 	snapshots, err := a.store.LoadSnapshots()
 	if err != nil {
-		a.snapshotsError = err.Error()
+		a.snapshotsErr.Set(err.Error())
 	} else {
-		a.snapshots = snapshots
-		a.snapshotsError = ""
+		a.snapshots.Set(snapshots)
+		a.snapshotsErr.Set("")
 	}
 }
 
-func (a *App) view(c *ui.Context) {
-	t, p := a.buildTheme(c)
-	c.SetTheme(t)
-	a.pal = p
-	a.lastDark = t.Dark
-	a.shortcuts(c)
+type themeSpec struct {
+	mode     ThemeMode
+	contrast bool
+	scale    float32
+}
 
-	ui.Column(c).Fill().Background(p.window).Children(func() {
-		a.titlebar(c)
-		if a.batch != nil {
-			a.batchView(c)
-		} else {
-			a.mainView(c)
+type themeKey struct {
+	dark     bool
+	contrast bool
+	scale    float32
+}
+
+func (a *App) view() {
+	c := ui.Current()
+	a.ctx = c
+	a.size = c.Size()
+	a.bar = c.TitleBar()
+	a.shortcuts()
+
+	ui.Watch(func() themeSpec {
+		prefs := a.ctx.Preferences()
+		return themeSpec{
+			mode:     a.themeMode.Get(),
+			contrast: prefs.HighContrast,
+			scale:    prefs.TextScale,
+		}
+	}, func(spec, _ themeSpec) {
+		switch spec.mode {
+		case ThemeLight:
+			t, _, _ := a.buildThemeForDark(false)
+			c.SetTheme(t)
+		case ThemeDark:
+			t, _, _ := a.buildThemeForDark(true)
+			c.SetTheme(t)
+		default:
+			light, _, _ := a.buildThemeForDark(false)
+			dark, _, _ := a.buildThemeForDark(true)
+			c.SetThemes(light, dark)
 		}
 	})
 
-	if a.sheet != nil {
-		a.sheetView(c)
-	}
-	if a.backupsOpen {
-		a.backupsView(c)
-	}
-	if a.modal != nil {
-		a.modalView(c)
-	}
-
-	if a.startupToast != "" {
-		msg := a.startupToast
-		a.startupToast = ""
-		if a.pendingErr {
-			c.AddToast(ui.Toast{Title: msg, Type: "error", Timeout: 6_000_000_000})
-			a.pendingErr = false
-		} else {
-			c.Toast(msg)
+	ui.DynamicOn(func() themeKey {
+		prefs := a.ctx.Preferences()
+		return themeKey{
+			dark:     a.ctx.Theme().Dark,
+			contrast: prefs.HighContrast,
+			scale:    prefs.TextScale,
 		}
-	}
-	if a.pendingToast != "" {
-		msg := a.pendingToast
-		a.pendingToast = ""
-		c.Toast(msg)
-	}
-	if a.toastAction != nil {
-		t := a.toastAction
-		a.toastAction = nil
-		c.ToastAction(t.message, t.label, t.action)
-	}
+	}, func(k themeKey) {
+		p, m := a.buildAppearance(k.dark, ui.Preferences{HighContrast: k.contrast, TextScale: k.scale})
+		a.pal = p
+		a.metrics = m
+		a.lastDark = k.dark
+
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(p.window)).Children(func() {
+			a.titlebar()
+			ui.DynamicOn(func() bool { return a.batch.open.Get() }, func(open bool) {
+				if open {
+					a.batchView()
+				} else {
+					a.mainView()
+				}
+			})
+		})
+		ui.Show(a.sheet.open, a.sheetView)
+		ui.Show(a.backupsOpen, a.backupsView)
+		a.modalHost()
+	})
+
+	a.toastHost(c)
+}
+
+func (a *App) modalHost() {
+	ui.DynamicOn(func() modalKey {
+		return modalKey{open: a.modalOpen.Get(), rev: a.modalRev.Get()}
+	}, func(k modalKey) {
+		if k.open {
+			a.modalView()
+		}
+	})
+}
+
+type modalKey struct {
+	open bool
+	rev  int
+}
+
+// toastHost shows queued toasts as the queue grows. A Watch's apply may show
+// them, as it is where changes are allowed outside the view.
+func (a *App) toastHost(c *ui.Context) {
+	ui.WatchFunc(
+		func() []toastRequest { return a.toasts.Get() },
+		func(queue, prev []toastRequest) {
+			start := len(prev)
+			if start > len(queue) {
+				start = len(queue)
+			}
+			for _, req := range queue[start:] {
+				switch {
+				case req.label != "":
+					c.ToastAction(req.message, req.label, req.action)
+				case req.err:
+					c.AddToast(ui.Toast{Title: req.message, Type: "error", Timeout: 6_000_000_000})
+				default:
+					c.Toast(req.message)
+				}
+			}
+		},
+		nil,
+	)
 }
 
 func (a *App) toast(msg string) {
-	a.pendingToast = msg
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.toasts.Update(func(q []toastRequest) []toastRequest {
+		return append(q, toastRequest{message: msg})
+	})
 }
 
 func (a *App) undoToast(msg string, action func()) {
-	a.toastAction = &toastRequest{message: msg, label: "撤销", action: action}
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.undoActionToast(msg, "撤销", action)
 }
 
-func (a *App) shortcuts(c *ui.Context) {
-	c.OnShortcut(ui.Cmd, ui.KeyK, func() {
-		a.search.RequestFocus(c)
+func (a *App) undoActionToast(msg, label string, action func()) {
+	a.toasts.Update(func(q []toastRequest) []toastRequest {
+		return append(q, toastRequest{message: msg, label: label, action: action})
 	})
-	c.OnShortcut(ui.Cmd, ui.KeyN, func() {
-		if a.sheet == nil && a.batch == nil && a.modal == nil {
+}
+
+func (a *App) mainInteractive() bool {
+	return !a.sheet.open.Get() && !a.batch.open.Get() && !a.modalOpen.Get() && !a.backupsOpen.Get()
+}
+
+func (a *App) shortcuts() {
+	ui.Shortcut(ui.Cmd, ui.KeyK, func() {
+		if a.mainInteractive() {
+			a.searchEl.Focus()
+		}
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
+		if a.mainInteractive() {
 			a.openCreate("")
 		}
 	})
-	c.OnShortcut(ui.Cmd, ui.KeyE, func() {
-		if a.sheet == nil && a.batch == nil && a.modal == nil {
+	ui.Shortcut(ui.Cmd, ui.KeyE, func() {
+		if a.mainInteractive() {
 			a.openBatch("")
 		}
 	})
 	// The sheet and batch pages handle Escape themselves.
-	c.OnShortcut(0, ui.KeySlash, func() {
-		if a.sheet == nil && a.batch == nil && a.modal == nil && a.backupsOpen == false {
-			a.search.RequestFocus(c)
+	ui.Shortcut(0, ui.KeySlash, func() {
+		if a.mainInteractive() {
+			a.searchEl.Focus()
 		}
 	})
 }
 
-func (a *App) switchScope(s Scope) {
-	if a.scope == s {
+func (a *App) switchScope(scope Scope) {
+	if a.scope.Get() == scope {
 		return
 	}
-	a.scope = s
+	a.scope.Set(scope)
 	a.clearChecked()
 	a.setFocus(-1)
-	a.sheet = nil
-	a.batch = nil
+	a.sheet.closeNow()
+	a.batch.closeNow()
 }
 
 func (a *App) switchView(v ViewFilter) {
-	if a.filter == v {
+	if a.filter.Get() == v {
 		return
 	}
-	a.filter = v
+	a.filter.Set(v)
 	a.clearChecked()
 	a.setFocus(-1)
 	if v == ViewPath {
-		for _, item := range a.variables(a.scope) {
+		for _, item := range a.variables(a.scope.Get()) {
 			if strings.EqualFold(item.Name, "Path") {
-				a.expand(a.scope, item.Name)
+				a.expand(a.scope.Get(), item.Name)
 				break
 			}
 		}
 	}
 }
 
-func (a *App) scopeSubtitle() string {
-	if a.scope == ScopeUser {
+func scopeSubtitle(scope Scope, admin bool) string {
+	if scope == ScopeUser {
 		return "仅影响当前用户 · 新终端生效"
 	}
-	if a.admin {
+	if admin {
 		return "影响所有用户 · 管理员模式"
 	}
 	return "影响所有用户 · 需要管理员权限才能修改"
-}
-
-func (a *App) showKey() string {
-	return fmt.Sprintf("%d\x00", a.scope)
 }

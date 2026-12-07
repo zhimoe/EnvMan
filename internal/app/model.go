@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // ViewFilter selects which variables the table shows.
@@ -62,10 +64,7 @@ func isBatchEditable(v Variable) bool {
 }
 
 func (a *App) variables(scope Scope) []Variable {
-	if a.vars == nil {
-		return nil
-	}
-	return a.vars[scope]
+	return a.vars.Get()[scope]
 }
 
 func (a *App) findVariable(scope Scope, name string) (Variable, bool) {
@@ -92,9 +91,12 @@ func (a *App) overlap(scope Scope, name string) int {
 	return 1
 }
 
+// filtered returns the variables of scope that pass the current filter and
+// query, sorted. It reads the filter, query and sort signals, so a binding or
+// memo reading it follows them.
 func (a *App) filtered(scope Scope) []Variable {
 	vars := append([]Variable(nil), a.variables(scope)...)
-	switch a.filter {
+	switch a.filter.Get() {
 	case ViewPath:
 		filtered := vars[:0]
 		for _, v := range vars {
@@ -120,7 +122,7 @@ func (a *App) filtered(scope Scope) []Variable {
 		}
 		vars = filtered
 	}
-	if q := strings.TrimSpace(a.query); q != "" {
+	if q := strings.TrimSpace(a.query.Get()); q != "" {
 		q = strings.ToLower(q)
 		filtered := vars[:0]
 		for _, v := range vars {
@@ -130,14 +132,21 @@ func (a *App) filtered(scope Scope) []Variable {
 		}
 		vars = filtered
 	}
+	desc := a.sortDesc.Get()
 	sort.SliceStable(vars, func(i, j int) bool {
 		ai, aj := strings.ToLower(vars[i].Name), strings.ToLower(vars[j].Name)
-		if a.sortDesc {
+		if desc {
 			return ai > aj
 		}
 		return ai < aj
 	})
 	return vars
+}
+
+// rows returns the rows the active scope shows, reading the signals that
+// decide them.
+func (a *App) rows() []Variable {
+	return a.filtered(a.scope.Get())
 }
 
 func (a *App) scopeCount(scope Scope) int {
@@ -176,9 +185,9 @@ func (a *App) batchTargets(scope Scope) []Variable {
 
 func (a *App) checkedCount() int {
 	n := 0
-	prefix := fmt.Sprintf("%d\x00", a.scope)
-	for k, on := range a.checked {
-		if on && strings.HasPrefix(k, prefix) {
+	prefix := fmt.Sprintf("%d\x00", a.scope.Get())
+	for _, k := range a.checked.Keys() {
+		if strings.HasPrefix(k, prefix) {
 			n++
 		}
 	}
@@ -186,27 +195,22 @@ func (a *App) checkedCount() int {
 }
 
 func (a *App) isChecked(v Variable) bool {
-	return a.checked[v.Key(a.scope)]
+	return a.checked.Has(v.Key(a.scope.Get()))
 }
 
 func (a *App) setChecked(v Variable, on bool) {
-	if a.checked == nil {
-		a.checked = make(map[string]bool)
-	}
-	if on {
-		a.checked[v.Key(a.scope)] = true
-	} else {
-		delete(a.checked, v.Key(a.scope))
-	}
+	a.checked.Set(v.Key(a.scope.Get()), on)
 }
 
 func (a *App) clearChecked() {
-	prefix := fmt.Sprintf("%d\x00", a.scope)
-	for k := range a.checked {
-		if strings.HasPrefix(k, prefix) {
-			delete(a.checked, k)
+	prefix := fmt.Sprintf("%d\x00", a.scope.Get())
+	var keep []string
+	for _, k := range a.checked.Keys() {
+		if !strings.HasPrefix(k, prefix) {
+			keep = append(keep, k)
 		}
 	}
+	a.checked.Replace(keep...)
 }
 
 func (a *App) expandKey(scope Scope, name string) string {
@@ -214,59 +218,67 @@ func (a *App) expandKey(scope Scope, name string) string {
 }
 
 func (a *App) isExpanded(scope Scope, name string) bool {
-	return a.expanded[a.expandKey(scope, name)]
+	return a.expanded.Has(a.expandKey(scope, name))
 }
 
 func (a *App) toggleExpanded(scope Scope, name string) {
-	if a.expanded == nil {
-		a.expanded = make(map[string]bool)
-	}
-	k := a.expandKey(scope, name)
-	if a.expanded[k] {
-		delete(a.expanded, k)
-	} else {
-		a.expanded[k] = true
-	}
+	a.expanded.Toggle(a.expandKey(scope, name))
 }
 
 func (a *App) expand(scope Scope, name string) {
-	if a.expanded == nil {
-		a.expanded = make(map[string]bool)
+	a.expanded.Add(a.expandKey(scope, name))
+}
+
+func (a *App) collapse(scope Scope, name string) {
+	a.expanded.Delete(a.expandKey(scope, name))
+}
+
+func (a *App) selection(scope Scope) *ui.Signal[string] {
+	if scope == ScopeSystem {
+		return a.selSystem
 	}
-	a.expanded[a.expandKey(scope, name)] = true
+	return a.selUser
+}
+
+// focusName selects the row of name in scope, if it shows.
+func (a *App) focusName(scope Scope, name string) {
+	for _, v := range a.filtered(scope) {
+		if strings.EqualFold(v.Name, name) {
+			a.selection(scope).Set(v.Key(scope))
+			return
+		}
+	}
+	a.selection(scope).Set("")
 }
 
 func (a *App) focusValue() int {
-	if a.scope == ScopeSystem {
-		return a.focusSystem
+	scope := a.scope.Get()
+	key := a.selection(scope).Get()
+	for i, v := range a.filtered(scope) {
+		if v.Key(scope) == key {
+			return i
+		}
 	}
-	return a.focusUser
+	return -1
 }
 
 func (a *App) setFocus(v int) {
-	if a.scope == ScopeSystem {
-		a.focusSystem = v
+	rows := a.filtered(a.scope.Get())
+	if v >= 0 && v < len(rows) {
+		a.selection(a.scope.Get()).Set(rows[v].Key(a.scope.Get()))
 	} else {
-		a.focusUser = v
+		a.selection(a.scope.Get()).Set("")
 	}
 }
 
-func (a *App) focusPtr() *int {
-	if a.scope == ScopeSystem {
-		return &a.focusSystem
+// selectedRow returns the row the list has chosen.
+func (a *App) selectedRow() (Variable, bool) {
+	scope := a.scope.Get()
+	key := a.selection(scope).Get()
+	for _, v := range a.filtered(scope) {
+		if v.Key(scope) == key {
+			return v, true
+		}
 	}
-	return &a.focusUser
-}
-
-// currentRows returns the rows for the active scope, clamped focus.
-func (a *App) currentRows() []Variable {
-	rows := a.filtered(a.scope)
-	f := a.focusPtr()
-	if *f >= len(rows) {
-		*f = len(rows) - 1
-	}
-	if *f < -1 {
-		*f = -1
-	}
-	return rows
+	return Variable{}, false
 }

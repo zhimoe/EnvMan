@@ -11,14 +11,14 @@ func TestSheetPreservesValueAcrossModes(t *testing.T) {
 				t.Fatalf("opening changed %q to %q", value, a.sheet.currentValue())
 			}
 			for _, mode := range []int{0, 1, 0, 1} {
-				a.sheet.valueMode = mode
+				a.sheet.mode.Set(mode)
 				a.sheet.syncValueMode()
 				if a.sheetDirty() || a.sheet.currentValue() != value {
 					t.Fatalf("mode %d changed value to %q", mode, a.sheet.currentValue())
 				}
 			}
 			a.closeSheet()
-			if a.sheet != nil || a.modal != nil {
+			if a.sheet.open.Get() || a.modalOpen.Get() {
 				t.Fatal("clean editor requested discard confirmation")
 			}
 		})
@@ -32,11 +32,11 @@ func TestSheetListSavePreservesUntouchedItems(t *testing.T) {
 	a.reload()
 	v, _ := a.findVariable(ScopeUser, "CUSTOM")
 	a.openEdit(v, true)
-	a.saveSheet(nil)
-	if len(a.snapshots) != 0 {
+	a.saveSheet()
+	if len(a.snapshots.Get()) != 0 {
 		t.Fatal("unchanged save created backup")
 	}
-	a.sheet.entries[2] = "changed"
+	a.sheet.entries.Peek()[2].Text.Set("changed")
 	tt.Frame()
 	if err := tt.Click("保存更改"); err != nil {
 		t.Fatal(err)
@@ -53,10 +53,10 @@ func TestCloseGuardsUnsavedEditors(t *testing.T) {
 			a, tt := newTestApp(t)
 			if mode == "sheet" {
 				a.openCreate("UNSAVED")
-				a.sheet.value = "draft"
+				a.sheet.value.Set("draft")
 			} else {
 				a.openBatch("Path")
-				a.batch.text = "UNSAVED"
+				a.batch.text.Set("UNSAVED")
 			}
 			closed := false
 			closeWindow := func() { closed = true }
@@ -77,7 +77,7 @@ func TestCloseGuardsUnsavedEditors(t *testing.T) {
 			if err := tt.Click("放弃并退出"); err != nil {
 				t.Fatal(err)
 			}
-			if !closed || a.sheet != nil || a.batch != nil {
+			if !closed || a.sheet.open.Get() || a.batch.open.Get() {
 				t.Fatal("discard did not close")
 			}
 			if !a.allowClose(closeWindow) {
@@ -90,18 +90,18 @@ func TestCloseGuardsUnsavedEditors(t *testing.T) {
 func TestBatchTargetSwitchRetainsDraftUntilConfirmed(t *testing.T) {
 	a, _ := newTestApp(t)
 	a.openBatch("Path")
-	a.batch.text = "draft"
+	a.batch.text.Set("draft")
 	a.switchBatchTarget("PYTHONPATH")
-	if a.batch.target != "Path" || a.batch.text != "draft" || a.modal == nil {
+	if a.batch.targetName != "Path" || a.batch.text.Get() != "draft" || !a.modalOpen.Get() {
 		t.Fatal("switch lost draft before confirmation")
 	}
 	a.dismissModal(false)
-	if a.batch.target != "Path" || a.batch.text != "draft" {
+	if a.batch.targetName != "Path" || a.batch.text.Get() != "draft" {
 		t.Fatal("cancel lost draft")
 	}
 	a.switchBatchTarget("PYTHONPATH")
 	a.dismissModal(true)
-	if a.batch.target != "PYTHONPATH" || a.batchDirty() {
+	if a.batch.targetName != "PYTHONPATH" || a.batchDirty() {
 		t.Fatal("confirmed switch did not load target")
 	}
 }
