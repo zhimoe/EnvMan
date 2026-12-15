@@ -21,7 +21,7 @@ HTML、CSS 或 JavaScript。
 ## 开发
 
 需要 Go 1.27.3 或更高版本。MyGo CLI 已通过 `go.mod` 的 `tool` 指令固定为
-v0.8.3；Git 仅跟踪 `go.mod` / `go.sum`，`vendor/` 在本地生成，不提交到 GitHub。
+v1.0.0-beta.13；Git 仅跟踪 `go.mod` / `go.sum`，`vendor/` 在本地生成，不提交到 GitHub。
 
 ```sh
 # 首次克隆或依赖更新后，生成本地离线依赖

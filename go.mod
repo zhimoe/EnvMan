@@ -3,8 +3,8 @@ module envman
 go 1.27.3
 
 require (
-	github.com/egoist/mygo v1.0.0-beta.2
-	golang.org/x/sys v0.49.0
+	github.com/egoist/mygo v1.0.0-beta.13
+	golang.org/x/sys v0.50.0
 )
 
 tool github.com/egoist/mygo/cmd/mygo
