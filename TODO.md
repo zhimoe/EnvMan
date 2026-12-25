@@ -1,6 +1,6 @@
 # TODO · 等待 mygo v1.0.0 正式版发布
 
-当前 `main` 使用 `github.com/egoist/mygo v1.0.0-beta.13`（截至 2026-12-15 的最新预发布版；Go 的 `@latest` 仍指向 v0.11.1，因为默认忽略预发布版）。原 0.8.3 已备份在本地 `0.x` 分支（未 push）。
+当前 `main` 使用 `github.com/egoist/mygo v1.0.0-beta.16`（截至 2026-12-15 的最新预发布版；Go 的 `@latest` 仍指向 v0.11.1，因为默认忽略预发布版）。原 0.8.3 已备份在本地 `0.x` 分支（未 push）。
 
 待 `mygo v1.0.0` 正式版发布后执行：
 

@@ -383,7 +383,9 @@ func (a *App) tableList(scope Scope) {
 	// own focus surface, so keep the List's own choice invisible: both the
 	// choice fill and its check mark take the color of that surface.
 	selBg := p.accentSoft.Over(p.surface)
-	lt := *ui.Current().Theme()
+	// The view is rebuilt when the theme changes (see themeKey), so reading
+	// the window's theme once here is deliberate.
+	lt := *ui.Untrack(func() *ui.Theme { return ui.Current().Theme() })
 	lt.Accent = selBg
 	lt.AccentHover = selBg
 	lt.AccentPressed = selBg
@@ -579,7 +581,7 @@ func (a *App) variableRow(scope Scope, v Variable) {
 					// highlight; restore the real accent colors so popover menu
 					// items stay readable when highlighted. MyGo draws a menu
 					// panel at Radius+2, so keep the overlay radius there.
-					menuTheme := *ui.Current().Theme()
+					menuTheme := *ui.Untrack(func() *ui.Theme { return ui.Current().Theme() })
 					menuTheme.Accent = p.accent
 					menuTheme.AccentHover = p.accentHover
 					menuTheme.AccentPressed = p.accentPress
